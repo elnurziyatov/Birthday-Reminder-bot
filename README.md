@@ -34,7 +34,7 @@ Decisions worth knowing before you read the code:
 - **One greeting per person, group and year.** The scheduler runs every minute, so `notification_logs` has a unique constraint on `(person_id, birthday_year, chat_id)`. A greeting marked `sent` is never sent again, even after a restart.
 - **Bounded retries.** A failed send is retried after 10 minutes, at most 5 times a day.
 - **Groups can change their ID.** When Telegram turns a group into a supergroup, the bot saves the new chat ID. People belong to the group's row, not to its chat ID, so nothing is lost.
-- **Admin access has two steps.** The user ID must be in `ADMIN_USER_IDS`, and the password must match. The password is compared in constant time, and 5 wrong attempts lock the account for a while.
+- **Admin access has two steps.** The user ID must be in `ADMIN_USER_IDS`, and the password must match. The password is compared in constant time, and 5 wrong attempts lock the account for 15 minutes.
 - **Logs never contain message text**, only the command name and how long it took.
 
 ## Run it
