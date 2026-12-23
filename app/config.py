@@ -183,7 +183,7 @@ class Settings(BaseSettings):
             except ValueError:
                 raise ValueError(
                     f"ADMIN_USER_IDS ichida noto'g'ri ID: {item}"
-                )
+                ) from None
 
             if user_id <= 0:
                 raise ValueError(
@@ -202,7 +202,7 @@ class Settings(BaseSettings):
         except (ZoneInfoNotFoundError, ValueError):
             raise ValueError(
                 f"TIMEZONE noto'g'ri: {value}"
-            )
+            ) from None
 
         return value
 
@@ -217,7 +217,7 @@ class Settings(BaseSettings):
             raise ValueError(
                 "BIRTHDAY_REMINDER_TIME HH:MM formatida bo'lishi kerak. "
                 "Masalan: 09:00"
-            )
+            ) from None
 
         return value
 

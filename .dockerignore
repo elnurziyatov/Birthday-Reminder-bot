@@ -4,3 +4,6 @@
 .idea
 **/__pycache__
 *.dump
+.env.*
+tests
+.github
