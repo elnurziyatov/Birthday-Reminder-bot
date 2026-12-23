@@ -13,5 +13,8 @@ COPY media ./media
 COPY alembic ./alembic
 COPY alembic.ini .
 
+RUN useradd --system --no-create-home bot
+USER bot
+
 # Avval baza sxemasi yangilanadi, keyin bot ishga tushadi.
 CMD ["sh", "-c", "alembic upgrade head && python -m app.main"]

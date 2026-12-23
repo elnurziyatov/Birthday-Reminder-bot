@@ -1,115 +1,104 @@
-# Family Birthday Assistant
+# Birthday Reminder Bot
 
-Telegram oilaviy tug‘ilgan kun boti. Python 3.11, aiogram 3, PostgreSQL, SQLAlchemy va APScheduler.
+[![CI](https://github.com/elnurziyatov/Birthday-Reminder-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/elnurziyatov/Birthday-Reminder-bot/actions/workflows/ci.yml)
 
-## 1. Talablar
-- Python 3.11
-- Docker Desktop
-- Telegram bot tokeni (BotFather)
-- Telegram user ID (administrator)
-- Telegram guruhida botga xabar yuborish huquqi
+**English** · [O‘zbekcha](README.uz.md)
 
-## 2. PowerShell orqali sozlash
+A Telegram bot that remembers a family's birthdays. Every morning it posts a personal greeting, with a photo and a song, to the right family group. The bot's messages are in Uzbek.
 
-```powershell
-cd C:\Users\$env:USERNAME
-mkdir family_birthday_bot
-cd family_birthday_bot
+**Stack:** Python 3.11 · aiogram 3 · PostgreSQL 16 · SQLAlchemy 2 (async) · Alembic · APScheduler · Docker Compose
+
+## What it does
+
+- Serves many Telegram groups. Each group has its own list of people, reminder time and time zone.
+- Writes the greeting for the person's age, with a different wish each year.
+- Lets admins add, edit, archive and move people in a private chat, and send an announcement to the groups.
+- Handles 29 February with a setting: greet on 28 February or on 1 March.
+
+## How it works
+
+```mermaid
+flowchart LR
+    Admin[Admin, private chat] --> Handlers[aiogram handlers]
+    Handlers --> DB[(PostgreSQL)]
+    Cron[APScheduler, every minute] --> Check{Reminder time reached<br/>and not sent yet?}
+    DB --> Check
+    Check -- yes --> Send[Send greeting]
+    Send --> Group[Family group]
+    Send --> Log[notification_logs]
+    Log --> DB
 ```
 
-ZIP ichidagi fayllarni shu papkaga chiqaring. Keyin:
+Decisions worth knowing before you read the code:
 
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-Copy-Item .env.example .env
+- **One greeting per person, group and year.** The scheduler runs every minute, so `notification_logs` has a unique constraint on `(person_id, birthday_year, chat_id)`. A greeting marked `sent` is never sent again, even after a restart.
+- **Bounded retries.** A failed send is retried after 10 minutes, at most 5 times a day.
+- **Groups can change their ID.** When Telegram turns a group into a supergroup, the bot saves the new chat ID. People belong to the group's row, not to its chat ID, so nothing is lost.
+- **Admin access has two steps.** The user ID must be in `ADMIN_USER_IDS`, and the password must match. The password is compared in constant time, and 5 wrong attempts lock the account for 15 minutes.
+- **Logs never contain message text**, only the command name and how long it took.
+
+## Run it
+
+You need Docker and a bot token from [@BotFather](https://t.me/BotFather).
+
+```bash
+git clone https://github.com/elnurziyatov/Birthday-Reminder-bot.git
+cd Birthday-Reminder-bot
 ```
 
-`.env` faylini VS Code'da ochib `BOT_TOKEN`, `ADMIN_USER_IDS` va database parolini sozlang.
+Create a file named `.env` with the variables below, then start the bot and its database:
 
-## 3. PostgreSQL
-
-Docker Desktop ishga tushgan bo‘lsin:
-
-```powershell
-docker compose up -d db
-docker compose ps
+```bash
+docker compose up -d --build
 ```
 
-`.env` ichidagi `DATABASE_URL` quyidagi shaklda bo‘lsin; parol `.env` dagi `POSTGRES_PASSWORD` bilan mos bo‘lishi kerak (compose uni `.env` dan oladi):
+Migrations run when the container starts. Open a private chat with the bot, send `/start` and enter the password. Then add the bot to a group and send `/setgroup` there.
 
-`postgresql+asyncpg://birthday_user:change_this_password@localhost:5437/birthday_db`
+## Configuration
 
-Production uchun `change_this_password` o‘rniga kuchli parol qo‘ying.
+`.env` is git-ignored. Never commit it.
 
-## 4. Botni ishga tushirish
+| Variable | Required | Example or default | Meaning |
+|---|---|---|---|
+| `BOT_TOKEN` | yes | | Token from @BotFather |
+| `BOT_ACCESS_PASSWORD` | yes | | Password an admin enters after `/start`, at least 4 characters |
+| `ADMIN_USER_IDS` | yes | `123456789` | Telegram user IDs of the admins, separated by commas |
+| `POSTGRES_PASSWORD` | yes | | Password of the database container |
+| `DATABASE_URL` | yes | `postgresql+asyncpg://birthday_user:<POSTGRES_PASSWORD>@db:5432/birthday_db` | Use `localhost:5437` as the host when the bot runs outside Docker |
+| `TARGET_GROUP_ID` | no | `-1001234567890` | First group, used only while the database has none |
+| `TIMEZONE` | no | `Asia/Tashkent` | Time zone of the scheduler and of new groups |
+| `BIRTHDAY_REMINDER_TIME` | no | `09:00` | Reminder time of new groups |
+| `LEAP_DAY_POLICY` | no | `february_28` | `february_28` or `march_1` |
+| `LOG_LEVEL` | no | `INFO` | Python logging level |
 
-```powershell
-python -m app.main
+## Commands
+
+| Command | Where | What it does |
+|---|---|---|
+| `/add`, `/edit`, `/delete ID` | private | Manage people |
+| `/setphoto ID`, `/setmusic ID` | private | Attach a photo or a song to a greeting |
+| `/groups`, `/assign ID` | private | Choose the group to work with, move a person to it |
+| `/testbirthday ID` | private | Preview a greeting |
+| `/broadcast`, `/status` | private | Announce to the groups, show the bot's state |
+| `/setgroup`, `/removegroup`, `/chatid` | group | Connect or disconnect the group |
+| `/birthdays`, `/today`, `/next`, `/upcoming` | both | See the list |
+
+## Tests
+
+The scheduler tests use a real PostgreSQL database, because the once-only rule depends on it. They drop their tables, so give them a database of their own.
+
+```bash
+pip install -r requirements-dev.txt
+export TEST_DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/birthday_test
+ruff check .
+pytest
 ```
 
-Bot bilan shaxsiy chatni oching, `/start` yuboring va `.env` dagi `BOT_ACCESS_PASSWORD` parolini kiriting. `ADMIN_USER_IDS` ichida aynan sizning Telegram user ID raqamingiz bo‘lishi shart.
+CI runs the linter, the tests, the migrations on an empty database and a Docker build.
 
-## 5. Guruhlar va oila jadvallari
-Bot bir vaqtda **bir nechta guruhda** ishlay oladi. Har bir guruhning **o'z oila jadvali** bor:
-tabrik faqat o'sha guruh jadvalidagi inson uchun va faqat o'sha guruhga yuboriladi.
+## Known limits
 
-1. Botni oilaviy guruhga qo'shing va xabar yuborish ruxsatini bering.
-2. Guruh ichida `/setgroup` yuboring — guruh ulanadi (boshqa guruhlar o'chirilmaydi).
-3. Bot bilan shaxsiy chatda `/groups` — guruhni tugma orqali tanlang.
-4. `/add`, `/birthdays`, `/edit` va boshqa komandalar **tanlangan guruh** jadvali bilan ishlaydi.
-5. Guruh ichida `/birthdays`, `/today`, `/next`, `/upcoming` aynan shu guruh jadvalini ko'rsatadi.
-6. Guruhni o'chirish: guruh ichida `/removegroup` (jadval saqlanib qoladi).
-7. Insonni boshqa guruhga o'tkazish: kerakli guruhni tanlab, `/assign ID`.
-
-- `.env` dagi `TARGET_GROUP_ID` faqat bazada birorta ham guruh bo'lmaganda birinchi guruh sifatida qo'shiladi.
-- Superguruh ID si doim `-100` bilan boshlanadi. To'g'ri ID ni guruh ichida `/chatid` orqali bilib oling.
-- Oddiy guruh superguruhga aylansa, bot yangi ID ni avtomatik saqlaydi (jadval yo'qolmaydi).
-
-## 6. Asosiy komandalar
-- `/start` — autentifikatsiya
-- `/help` — komandalar
-- `/add` — inson qo‘shish
-- `/birthdays` — kalendar ro‘yxati
-- `/today` — bugungi tug‘ilgan kunlar
-- `/next` — eng yaqin tug‘ilgan kun
-- `/upcoming` — keyingi 30 kun
-- `/setphoto ID` — surat biriktirish
-- `/setmusic ID` — audio biriktirish
-- `/testbirthday ID` — test tabrigi
-- `/groups` — guruhlar va guruhni tanlash
-- `/setgroup` — guruhni ulash (guruh ichida)
-- `/removegroup` — guruhni o'chirish (guruh ichida)
-- `/assign ID` — insonni tanlangan guruhga o'tkazish
-- `/chatid` — chat ID
-- `/delete ID` — insonni arxivlash
-- `/status` — holat
-- `/cancel` — dialogni bekor qilish
-
-## 7. Animatsiyali emojilar
-Xabarlarda Telegramning rasmiy **Animated Emoji** to‘plamidagi (`RestrictedEmoji`) custom emojilar ishlatiladi. Barcha ID lar `app/ui.py` da.
-
-- Bot animatsiyali emoji yubora olishi uchun **bot egasida (BotFather akkaunti) Telegram Premium** bo‘lishi kerak (Bot API 9.4). Premium bo‘lmasa, xabar baribir yetib boradi, faqat oddiy emoji ko‘rinadi.
-- ID larni tekshirish: `python -m app.check_emoji`
-- Dizaynni o‘zingizga yuborib ko‘rish: `python -m app.test_emoji_send`
-- Guruhlarni tekshirish: `python -m app.check_groups`
-
-## 8. Tezlikni kuzatish
-Har bir komanda qancha vaqtda bajarilgani logga yoziladi, sekinlari `(SEKIN)` belgisi bilan:
-
-```powershell
-docker logs -f family_birthday_bot | Select-String app.timing
-```
-
-- 1.5 soniyadan uzoq davom etgan komandalar va 1 soniyadan sekin Telegram API so'rovlari `WARNING` bo'lib chiqadi.
-- Xabar matni (masalan, parol) logga yozilmaydi, faqat komanda nomi.
-- Bitta token bilan faqat **bitta** bot nusxasi ishlashi kerak, aks holda `TelegramConflictError` va kechikishlar bo'ladi.
-
-## Muhim
-- Baza sxemasi ishga tushganda avtomatik yangilanadi (`init_db`), Docker'da esa avval `alembic upgrade head` bajariladi.
-- Scheduler faqat bot ishlayotgan vaqtda ishlaydi.
-- Administrator autentifikatsiyasi `ADMIN_USER_IDS` bilan cheklangan; bu qiymatni taxmin qilmang, o‘zingizning Telegram ID raqamingizni qo‘ying.
-- Parol shaxsiy chatda kiritiladi. Telegram xabarini o‘chirishga ruxsat bermasa, bot o‘chirishni kafolatlay olmaydi.
-- Tabrik va she’rlar hozircha lokal shablonlardan yaratiladi.
+- Run one copy only. Telegram allows one poller per token.
+- `app/handlers.py` is about 1,800 lines and should be split by feature.
+- The tests cover dates, greetings, settings and the scheduler. The chat handlers have no tests yet.
+- Animated emoji appear only when the bot's owner has Telegram Premium. Otherwise people see normal emoji.
